@@ -14,6 +14,7 @@ import {
 } from "./helpers";
 import type { IPhloQuote, IPhloQuoteQueryArgs } from "./phloQuote";
 import { isPhloQuoteNetworkActive } from "./phloQuote";
+import { readValidatorPhloStatus } from "utils/validatorPhlo";
 
 export type { IPhloQuote } from "./phloQuote";
 export { PHLO_QUOTE_POLLING_INTERVAL_MS } from "./phloQuote";
@@ -24,6 +25,7 @@ export const PHLO_PARAMETERS_POLLING_INTERVAL_MS = 60_000;
 interface IValidatorPhloParameters {
     minPhloPrice: string;
     maxPhloLimit?: string;
+    shardId: string;
 }
 
 export enum WalletsApiTags {
@@ -89,15 +91,18 @@ export const walletsApi = createApi({
         getValidatorPhloParameters: build.query<IValidatorPhloParameters, string>({
             async queryFn(networkRevision, { getState, extra }) {
                 try {
-                    const { minPhloPrice, maxPhloLimit } =
-                        await getWalletService(extra).getValidatorPhloParameters();
+                    const network = getWalletService(extra).getActiveNetwork();
+                    const status = await readValidatorPhloStatus(
+                        network.validatorUrl,
+                    );
                     if (!isSelectedNetworkRevision(getState, networkRevision)) {
                         return { error: NETWORK_CONFIGURATION_CHANGED_ERROR };
                     }
                     return {
                         data: {
-                            minPhloPrice: minPhloPrice.toString(),
-                            maxPhloLimit: maxPhloLimit?.toString(),
+                            minPhloPrice: status.minPhloPrice,
+                            maxPhloLimit: status.maxPhloLimit ?? undefined,
+                            shardId: status.shardId,
                         },
                     };
                 } catch (error) {

@@ -46,6 +46,7 @@ import {
     TCustomNetwork,
     TCustomNetworkRecord,
 } from "types/wallet";
+import { readValidatorPhloStatus } from "../utils/validatorPhlo";
 
 export class SdkWalletService {
     private client: Client | null = null;
@@ -500,13 +501,36 @@ export class SdkWalletService {
         minPhloPrice: bigint;
         maxPhloLimit: bigint | null;
     }> {
-        const client = this.requireClient();
-        const [minPhloPrice, maxPhloLimit] = await Promise.all([
-            client.getMinPhloPrice(),
-            client.getMaxPhloLimit(),
-        ]);
+        const status = await readValidatorPhloStatus(
+            this.getActiveNetwork().validatorUrl,
+        );
+        const minPhloPrice: bigint = BigInt(status.minPhloPrice);
 
-        return { minPhloPrice, maxPhloLimit };
+        // Prime the SDK session with the live minimum. The SDK signs transfers
+        // with this value and silently falls back to 1 when its own status read
+        // fails, which the validator rejects with HTTP 400.
+        try {
+            const sessionMinimum: bigint = await this.requireClient().getMinPhloPrice();
+
+            if (sessionMinimum !== minPhloPrice) {
+                console.warn(
+                    "The SDK session cached a different Phlo Price minimum:",
+                    sessionMinimum.toString(),
+                    "live:",
+                    minPhloPrice.toString(),
+                );
+            }
+        } catch (error: unknown) {
+            console.warn("Could not prime the SDK Phlo Price minimum:", error);
+        }
+
+        return {
+            minPhloPrice,
+            maxPhloLimit:
+                status.maxPhloLimit === null
+                    ? null
+                    : BigInt(status.maxPhloLimit),
+        };
     }
 
     public async getPhloQuote(preferredLimit?: number): Promise<{
@@ -522,7 +546,11 @@ export class SdkWalletService {
         const phloLimit: number =
             maxPhloLimit !== null &&
             BigInt(requestedLimit) > maxPhloLimit
-                ? Number(maxPhloLimit)
+                ? Number(
+                      maxPhloLimit < BigInt(Number.MAX_SAFE_INTEGER)
+                          ? maxPhloLimit
+                          : BigInt(Number.MAX_SAFE_INTEGER),
+                  )
                 : requestedLimit;
 
         return {

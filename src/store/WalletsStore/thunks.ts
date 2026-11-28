@@ -22,8 +22,11 @@ import {
     IReservedOperationResult,
     INetworkConfig,
     INetworkUpdate,
+    MAX_CLASSIC_PHLO_PRICE,
+    MAX_UINT256,
     NetworkId,
     NetworkName,
+    NodeApiProfile,
     getErrorMessage,
     IKeyfileImportPreview,
     IWalletKeyfile,
@@ -44,6 +47,7 @@ import {
     getUnlockedAccountFromWalletsMeta,
     getUnlockedWalletAndAccountFromWalletsMeta,
 } from "./helpers";
+import { deployPhloError, readValidatorPhloStatus } from "utils/validatorPhlo";
 
 const NETWORK_SETTINGS_LOCKED_ERROR: string =
     "Network settings cannot be changed while an operation is awaiting confirmation";
@@ -615,6 +619,36 @@ export const deployContract = createAppAsyncThunk<
             throw new Error(
                 "walletsStoreSlice.deployContract: Incorrect account id",
             );
+        }
+
+        const activeNetwork: Network = walletService.getActiveNetwork();
+        let phloStatus: Awaited<ReturnType<typeof readValidatorPhloStatus>>;
+
+        try {
+            phloStatus = await readValidatorPhloStatus(
+                activeNetwork.validatorUrl,
+            );
+        } catch (error: unknown) {
+            return rejectWithValue({
+                message: getErrorMessage(
+                    error,
+                    "Could not read the validator status. The deploy was not submitted.",
+                ),
+            });
+        }
+
+        const phloError: string | undefined = deployPhloError({
+            phloPrice,
+            phloLimit,
+            maximumPrice:
+                activeNetwork.nodeApiProfile === NodeApiProfile.RUST
+                    ? MAX_UINT256
+                    : MAX_CLASSIC_PHLO_PRICE,
+            status: phloStatus,
+        });
+
+        if (phloError) {
+            return rejectWithValue({ message: phloError });
         }
 
         let submission: IReservedOperationResult;

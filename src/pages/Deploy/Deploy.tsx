@@ -13,6 +13,7 @@ import {
     useGetValidatorPhloParametersQuery,
 } from "store/WalletsStore/api";
 import { deployPriceError } from "utils/deployPrice";
+import { WALLET_SHARD_ID } from "utils/validatorPhlo";
 import { RootState } from "store";
 import {
     selectAccountById,
@@ -129,9 +130,13 @@ export const Deploy: React.FC = () => {
         pollingInterval: PHLO_PARAMETERS_POLLING_INTERVAL_MS,
     });
     const minimum = isError ? undefined : currentData?.minPhloPrice;
+    const shardMismatch =
+        !!currentData && currentData.shardId !== WALLET_SHARD_ID
+            ? `The validator runs shard "${currentData.shardId}". This wallet signs ${WALLET_SHARD_ID} deploys.`
+            : undefined;
     const statusError = isError || !network.validatorUrl
         ? "Validator Phlo parameters are unavailable."
-        : undefined;
+        : shardMismatch;
     const [override, setOverride] = useState<{ network: string; price: string } | null>(null);
     const proPrice = override?.network === networkKey ? override.price : null;
     const maximum =
