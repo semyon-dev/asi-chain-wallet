@@ -24,7 +24,6 @@ import {
     INetworkUpdate,
     NetworkId,
     NetworkName,
-    SignedResult,
     getErrorMessage,
     IKeyfileImportPreview,
     IWalletKeyfile,
@@ -54,6 +53,8 @@ const FALLBACK_SEND_TRANSACTION_UNRESOLVED_MESSAGE: string =
 
 const FALLBACK_DEPLOY_CONTRACT_UNRESOLVED_MESSAGE: string =
     "The wallet stopped tracking this deploy before it was finalized";
+const FALLBACK_BRIDGE_LOCK_UNRESOLVED_MESSAGE: string =
+    "The wallet stopped tracking this bridge lock before it was finalized";
 
 interface IDeployWatchCallbacksOptions {
     deployId: string;
@@ -156,8 +157,6 @@ export interface ITransferPayload {
     accountId: string;
     to: Address;
     amount: string;
-    phloLimit: number;
-    phloPrice: string;
     password?: string;
 }
 
@@ -518,7 +517,7 @@ export const sendTransaction = createAppAsyncThunk<
 >(
     "wallets-store/sendTransaction",
     async (
-        { walletId, accountId, to, amount, phloLimit, phloPrice, password }: ITransferPayload,
+        { walletId, accountId, to, amount, password }: ITransferPayload,
         { getState, dispatch, rejectWithValue, extra: { walletService } },
     ) => {
         if (to.trim().toLowerCase().startsWith("0x")) {
@@ -546,8 +545,6 @@ export const sendTransaction = createAppAsyncThunk<
                     accountId,
                     to,
                     amount,
-                    phloLimit,
-                    phloPrice,
                 },
                 password,
             );
@@ -700,8 +697,6 @@ export const bridgeLock = createAppAsyncThunk<
         );
 
         const atomicAmount: bigint = SdkWalletService.toAtomicAmount(amount);
-        const gasCost: bigint = BigInt(phloLimit) * BigInt(phloPrice);
-
         const lockTerm: string = rchain.buildBridgeLockTerm(
             atomicAmount.toString(),
             recipient,
@@ -709,47 +704,24 @@ export const bridgeLock = createAppAsyncThunk<
             bridgeUri,
         );
 
-        const signedLock: SignedResult = await walletService.signDeploy(
-            {
-                walletId,
-                accountId,
-                term: lockTerm,
-                phloLimit,
-                phloPrice,
-            },
-            password,
-        );
-
-        const deployId: string = signedLock.signature;
-
-        const reservation = await walletService.addTransactionReservation(
-            {
-                walletId,
-                accountId,
-                kind: "deploy",
-                deployId,
-                term: lockTerm,
-                pendingAmount: atomicAmount + gasCost,
-                gasCost,
-            },
-            password,
-        );
+        let submission: IReservedOperationResult;
 
         try {
-            await rchain.submitDeploy(signedLock);
-        } catch (error: unknown) {
-            await walletService.removeTransactionReservation(
-                walletId,
-                reservation.id,
-            ).catch((releaseError: unknown) =>
-                console.error(
-                    "bridgeLock: failed to release the reservation of the rejected deploy:",
-                    releaseError,
-                ),
+            submission = await walletService.deploy(
+                {
+                    walletId,
+                    accountId,
+                    term: lockTerm,
+                    phloLimit,
+                    phloPrice,
+                },
+                password,
             );
-
-            throw error;
+        } catch (error) {
+            throw toWalletActionError(error);
         }
+
+        const { deployId, subscribe } = submission;
 
         const invalidateAccountData = (): void => {
             dispatch(
@@ -760,10 +732,15 @@ export const bridgeLock = createAppAsyncThunk<
             );
         };
 
-        walletService.watchDeploy(deployId, {
-            onConfirmed: invalidateAccountData,
-            onError: invalidateAccountData,
-        });
+        subscribe(
+            buildDeployWatchCallbacks({
+                deployId,
+                dispatch,
+                invalidateAccountData,
+                fallbackUnresolvedMessage:
+                    FALLBACK_BRIDGE_LOCK_UNRESOLVED_MESSAGE,
+            }),
+        );
 
         invalidateAccountData();
 

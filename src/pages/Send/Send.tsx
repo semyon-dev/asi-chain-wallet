@@ -3,7 +3,7 @@ import { useSelector } from "react-redux";
 import { useNavigate } from "react-router-dom";
 import styled from "styled-components";
 import QrScanner from "qr-scanner";
-import { Address, DeployStatus, fromAtomicAmount } from "@asichain/asi-wallet-sdk";
+import { Address, DeployStatus } from "@asichain/asi-wallet-sdk";
 import { skipToken } from "@reduxjs/toolkit/query/react";
 import { RootState } from "store";
 import { useAppDispatch } from "store/hooks";
@@ -11,14 +11,15 @@ import {
     deployWatchCleared,
     selectDeployWatch,
     selectSelectedAccount,
+    selectSelectedNetwork,
     selectSelectedNetworkNativeTokenDecimals,
     selectSelectedNetworkRevision,
     selectWalletByAccountId,
 } from "store/WalletsStore";
 import {
-    PHLO_PARAMETERS_POLLING_INTERVAL_MS,
+    PHLO_QUOTE_POLLING_INTERVAL_MS,
     useGetBalanceQuery,
-    useGetTransferQuoteQuery,
+    useGetPhloQuoteQuery,
 } from "store/WalletsStore/api";
 import {
     getActiveNetworkRevision,
@@ -49,6 +50,7 @@ import {
 } from "components/Icons";
 import { ModalWindow } from "components/ModalWindow";
 import { useCopyToClipboard, useWalletSessionAction } from "hooks";
+import { getGasFeeRangeLabel } from "../../constants/gas";
 import { ACCOUNT_DATA_POLLING_INTERVAL_MS } from "constants/polling";
 import {
     getAmountValidationError,
@@ -147,8 +149,6 @@ interface ITransferDetails {
     networkRevision: string;
     nativeTokenDecimals: number;
     gasReserve: bigint;
-    phloLimit: number;
-    phloPrice: string;
     to: Address;
     amount: string;
 }
@@ -323,17 +323,17 @@ export const Send: React.FC = () => {
             ? selectWalletByAccountId(state, selectedAccount.id)
             : null,
     );
+    const network = useSelector(selectSelectedNetwork);
     const nativeTokenDecimals = useSelector(
         selectSelectedNetworkNativeTokenDecimals,
     );
     const networkRevision = useSelector(selectSelectedNetworkRevision);
-    const { currentData: quote, isError: isQuoteError } = useGetTransferQuoteQuery(
-        selectedAccount ? { networkRevision } : skipToken,
-        { pollingInterval: PHLO_PARAMETERS_POLLING_INTERVAL_MS },
+    const { currentData: quote, isError: isQuoteError } = useGetPhloQuoteQuery(
+        selectedAccount ? { networkId: network.id, validatorUrl: network.validatorUrl } : skipToken,
+        { pollingInterval: PHLO_QUOTE_POLLING_INTERVAL_MS },
     );
-    const transferGasReserve = quote && !isQuoteError
-        ? BigInt(quote.gasReserve)
-        : undefined;
+    const transferGasReserve =
+        quote && !isQuoteError ? BigInt(quote.gasReserve) : undefined;
     const {
         currentData: currentBalance,
         isFetching,
@@ -414,8 +414,6 @@ export const Send: React.FC = () => {
                     accountId: pendingTransfer.accountId,
                     to: pendingTransfer.to,
                     amount: pendingTransfer.amount,
-                    phloLimit: pendingTransfer.phloLimit,
-                    phloPrice: pendingTransfer.phloPrice,
                     password,
                 }),
             ).unwrap();
@@ -441,20 +439,24 @@ export const Send: React.FC = () => {
     const isSending = sendAction.isRunning;
     const isFormFrozen = !!pendingTransfer || isSending;
     const confirmationGasReserve =
-        pendingTransfer?.gasReserve ?? 0n;
+        pendingTransfer?.gasReserve ?? transferGasReserve ?? 0n;
     const confirmationDecimals =
         pendingTransfer?.nativeTokenDecimals ?? nativeTokenDecimals;
-    const amountError = isBalanceReady && transferGasReserve !== undefined
-        ? getAmountValidationError(
-              amount,
-              balance,
-              transferGasReserve,
-              true,
-              nativeTokenDecimals,
-          )
-        : "";
-    const balanceError = isBalanceError ? BALANCE_UNAVAILABLE_ERROR
-        : isQuoteError ? "Could not load the validator's transfer fee." : "";
+    const amountError =
+        isBalanceReady && transferGasReserve !== undefined
+            ? getAmountValidationError(
+                  amount,
+                  balance,
+                  transferGasReserve,
+                  true,
+                  nativeTokenDecimals,
+              )
+            : "";
+    const balanceError = isBalanceError
+        ? BALANCE_UNAVAILABLE_ERROR
+        : isQuoteError
+          ? "Could not load the validator's transfer fee."
+          : "";
 
     useLayoutEffect(() => {
         if (!pendingTransfer) return;
@@ -625,8 +627,7 @@ export const Send: React.FC = () => {
     };
 
     const handleSend = (): void => {
-        if (isSending || confirmationInFlightRef.current || !quote ||
-            transferGasReserve === undefined || !validateForm()) {
+        if (isSending || confirmationInFlightRef.current || transferGasReserve === undefined || !validateForm()) {
             return;
         }
         if (!walletId) {
@@ -647,8 +648,6 @@ export const Send: React.FC = () => {
             networkRevision,
             nativeTokenDecimals,
             gasReserve: transferGasReserve,
-            phloLimit: quote.phloLimit,
-            phloPrice: quote.phloPrice,
             to: recipient.trim() as Address,
             amount: amount.trim(),
         });
@@ -1077,10 +1076,10 @@ export const Send: React.FC = () => {
                 senderName={pendingTransfer?.accountName ?? ""}
                 maxFee={confirmationGasReserve}
                 nativeTokenDecimals={confirmationDecimals}
-                feeLabel={`up to ${fromAtomicAmount(
+                feeLabel={getGasFeeRangeLabel(
                     confirmationGasReserve,
                     confirmationDecimals,
-                )}`}
+                )}
                 loading={isSending}
             />
 

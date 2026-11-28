@@ -28,6 +28,7 @@ import {
     NetworkName,
     PRIVATE_KEY_LENGTH,
     ClientEvent,
+    DEFAULT_PHLO_LIMIT,
     fromAtomicAmount,
     NATIVE_TOKEN_DECIMALS_AMOUNT,
     SignedResult,
@@ -493,6 +494,42 @@ export class SdkWalletService {
             },
             password,
         );
+    }
+
+    public async getValidatorPhloParameters(): Promise<{
+        minPhloPrice: bigint;
+        maxPhloLimit: bigint | null;
+    }> {
+        const client = this.requireClient();
+        const [minPhloPrice, maxPhloLimit] = await Promise.all([
+            client.getMinPhloPrice(),
+            client.getMaxPhloLimit(),
+        ]);
+
+        return { minPhloPrice, maxPhloLimit };
+    }
+
+    public async getPhloQuote(preferredLimit?: number): Promise<{
+        phloLimit: number;
+        phloPrice: string;
+        gasReserve: string;
+    }> {
+        const {
+            minPhloPrice,
+            maxPhloLimit,
+        } = await this.getValidatorPhloParameters();
+        const requestedLimit: number = preferredLimit ?? DEFAULT_PHLO_LIMIT;
+        const phloLimit: number =
+            maxPhloLimit !== null &&
+            BigInt(requestedLimit) > maxPhloLimit
+                ? Number(maxPhloLimit)
+                : requestedLimit;
+
+        return {
+            phloLimit,
+            phloPrice: minPhloPrice.toString(),
+            gasReserve: (BigInt(phloLimit) * minPhloPrice).toString(),
+        };
     }
 
     public deploy(

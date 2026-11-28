@@ -12,20 +12,14 @@ import {
     getUnlockedWalletAndAccountFromWalletsMeta,
     IUnlockedWalletAndAccountPathFromMeta,
 } from "./helpers";
+import type { IPhloQuote, IPhloQuoteQueryArgs } from "./phloQuote";
+import { isPhloQuoteNetworkActive } from "./phloQuote";
+
+export type { IPhloQuote } from "./phloQuote";
+export { PHLO_QUOTE_POLLING_INTERVAL_MS } from "./phloQuote";
 
 export const HISTORY_LIMIT = 50;
 export const PHLO_PARAMETERS_POLLING_INTERVAL_MS = 60_000;
-
-export interface ITransferQuote {
-    phloLimit: number;
-    phloPrice: string;
-    gasReserve: string;
-}
-
-export interface ITransferQuoteQueryArgs {
-    networkRevision: string;
-    preferredLimit?: number;
-}
 
 interface IValidatorPhloParameters {
     minPhloPrice: string;
@@ -116,23 +110,37 @@ export const walletsApi = createApi({
                 }
             },
         }),
-        getTransferQuote: build.query<ITransferQuote, ITransferQuoteQueryArgs>({
-            async queryFn({ networkRevision, preferredLimit }, { getState, extra }) {
+        getPhloQuote: build.query<IPhloQuote, IPhloQuoteQueryArgs>({
+            queryFn: async (
+                { networkId, validatorUrl, preferredLimit },
+                { extra },
+            ) => {
                 try {
-                    const { phloLimit, phloPrice, gasReserve } =
-                        await getWalletService(extra).getTransferQuote(preferredLimit);
-                    if (!isSelectedNetworkRevision(getState, networkRevision)) {
-                        return { error: NETWORK_CONFIGURATION_CHANGED_ERROR };
+                    const service = getWalletService(extra);
+                    if (
+                        !isPhloQuoteNetworkActive(service.getActiveNetwork(), {
+                            networkId,
+                            validatorUrl,
+                        })
+                    ) {
+                        return {
+                            error: "The active network or validator changed. Try again.",
+                        };
                     }
-                    return {
-                        data: {
-                            phloLimit,
-                            phloPrice: phloPrice.toString(),
-                            gasReserve: gasReserve.toString(),
-                        },
-                    };
+                    const { phloLimit, phloPrice, gasReserve } =
+                        await service.getPhloQuote(preferredLimit);
+                    return { data: {
+                        phloLimit,
+                        phloPrice: phloPrice.toString(),
+                        gasReserve: gasReserve.toString(),
+                    } };
                 } catch (error) {
-                    return { error: toErrorMessage(error, "Could not load the transfer fee") };
+                    return {
+                        error: toErrorMessage(
+                            error,
+                            "Could not read validator status",
+                        ),
+                    };
                 }
             },
         }),
@@ -253,7 +261,7 @@ export const walletsApi = createApi({
 
 export const {
     useGetValidatorPhloParametersQuery,
-    useGetTransferQuoteQuery,
+    useGetPhloQuoteQuery,
     useGetBalanceQuery,
     useLazyGetBalanceQuery,
     useGetTransactionHistoryQuery,
