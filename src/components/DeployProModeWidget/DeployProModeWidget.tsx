@@ -1111,6 +1111,7 @@ const DeployProModeBoard: React.FC = () => {
         pendingTerm,
         pendingPhloLimit,
         pendingPhloPrice,
+        phloPrice,
         nativeTokenDecimals,
         pendingFileName,
         isProcessing,

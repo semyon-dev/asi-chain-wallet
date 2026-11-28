@@ -107,7 +107,12 @@ export const walletsApi = createApi({
                         },
                     };
                 } catch (error) {
-                    return { error: toErrorMessage(error, "Could not read validator status") };
+                    return {
+                        error: toErrorMessage(
+                            error,
+                            "Could not read validator status",
+                        ),
+                    };
                 }
             },
         }),

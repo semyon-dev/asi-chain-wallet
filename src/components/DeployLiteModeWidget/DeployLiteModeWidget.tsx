@@ -390,6 +390,7 @@ const DeployLiteModeBoard: React.FC = () => {
         pendingTerm,
         pendingPhloLimit,
         pendingPhloPrice,
+        phloPrice,
         nativeTokenDecimals,
         isProcessing,
         isWaitingForConfirmation,

@@ -475,8 +475,10 @@ export class SdkWalletService {
 
     public async transfer(
         {
+            walletId,
+            accountId,
+            to,
             amount,
-            ...request
         }: Omit<ITransferRequest, "amount"> & { amount: string },
         password?: string,
     ): Promise<IReservedOperationResult> {
@@ -484,26 +486,23 @@ export class SdkWalletService {
 
         return client.transfer(
             {
-                ...request,
+                walletId,
+                accountId,
+                to,
                 amount: client.toExactAtomicAmount(amount),
             },
             password,
         );
     }
 
-    public getTransferQuote(preferredLimit?: number) {
-        return this.requireClient().getTransferQuote(preferredLimit);
-    }
-
-    public getValidatorPhloParameters() {
-        return this.requireClient().getValidatorPhloParameters();
-    }
-
     public deploy(
-        request: IDeployRequest,
+        { walletId, accountId, term, phloLimit, phloPrice }: IDeployRequest,
         password?: string,
     ): Promise<IReservedOperationResult> {
-        return this.requireClient().deploy(request, password);
+        return this.requireClient().deploy(
+            { walletId, accountId, term, phloLimit, phloPrice },
+            password,
+        );
     }
 
     public exploreDeploy(term: string): Promise<unknown> {
