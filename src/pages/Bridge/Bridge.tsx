@@ -39,14 +39,10 @@ import { useCopyToClipboard, useWalletSessionAction } from "hooks";
 import {
     selectActiveWallet,
     selectSelectedAccount,
+    selectSelectedNetworkNativeTokenDecimals,
     selectSelectedNetworkRevision,
 } from "store/WalletsStore";
-import {
-    ITransferQuote,
-    PHLO_PARAMETERS_POLLING_INTERVAL_MS,
-    useGetBalanceQuery,
-    useGetTransferQuoteQuery,
-} from "store/WalletsStore/api";
+import { useGetBalanceQuery } from "store/WalletsStore/api";
 import { skipToken } from "@reduxjs/toolkit/query";
 import { IWalletSessionContext, WalletKind } from "types/bridgeWalletSession";
 import {
@@ -60,7 +56,7 @@ import {
 } from "store/NetworkActivity";
 import { IUnlockedAccountMeta, IUnlockedWalletMeta } from "types/wallet";
 import { ASI_DECIMALS, fromAtomicAmount } from "@asichain/asi-wallet-sdk";
-import { BRIDGE_LOCK_PHLO_LIMIT } from "services/rchain";
+import { BRIDGE_LOCK_MAX_GAS_COST } from "services/rchain";
 import {
     getAmountValidationError,
     getMaxSendableAmount,
@@ -83,6 +79,8 @@ const NETWORK_CHANGED_ERROR =
 
 const LOCK_DETAILS_MISSING_ERROR = "Lock details are missing. Please retry.";
 
+const UNSUPPORTED_NETWORK_DECIMALS_ERROR = `Bridge supports only networks with ${ASI_DECIMALS}-decimal native tokens. Switch the network to lock tokens.`;
+
 const EVM_EXPLORER_URLS: Partial<Record<BridgeChainKey, string>> = {
     sepolia: sepolia.blockExplorers.default.url,
     baseSepolia: baseSepolia.blockExplorers.default.url,
@@ -94,8 +92,6 @@ interface IPendingBridgeLock {
     accountName: string;
     accountAddress: string;
     networkId: string;
-    networkRevision: string;
-    quote: ITransferQuote;
     recipient: string;
     amount: string;
     destChainId: number;
@@ -347,6 +343,8 @@ export const Bridge: React.FC = () => {
         (state: RootState) => state.walletsStore.selectedNetwork,
     );
     const networkRevision = useSelector(selectSelectedNetworkRevision);
+    const isNetworkDecimalsSupported =
+        useSelector(selectSelectedNetworkNativeTokenDecimals) === ASI_DECIMALS;
 
     const cardano = useCardanoWallet();
 
@@ -383,23 +381,6 @@ export const Bridge: React.FC = () => {
     const srcChain = bridgeChainForKey(srcChainKey);
     const dstChain = bridgeChainForKey(dstChainKey);
     const srcKind = srcChain.kind;
-
-    const { currentData: quote, isError: isQuoteError } =
-        useGetTransferQuoteQuery(
-            selectedAccount && srcKind === "asi"
-                ? {
-                    networkRevision,
-                    preferredLimit: BRIDGE_LOCK_PHLO_LIMIT,
-                }
-                : skipToken,
-            { pollingInterval: PHLO_PARAMETERS_POLLING_INTERVAL_MS },
-        );
-    const gasReserve = quote && !isQuoteError
-        ? BigInt(quote.gasReserve)
-        : undefined;
-    const confirmedGasReserve = pendingLock
-        ? BigInt(pendingLock.quote.gasReserve)
-        : 0n;
 
     const evm = useEvmBridge(srcChain, false);
     const evmDestination = useEvmBridge(dstChain, true);
@@ -444,10 +425,7 @@ export const Bridge: React.FC = () => {
                 throw new Error(LOCK_DETAILS_MISSING_ERROR);
             }
 
-            if (
-                pendingLock.networkId !== selectedNetwork.id ||
-                pendingLock.networkRevision !== networkRevision
-            ) {
+            if (pendingLock.networkId !== selectedNetwork.id) {
                 throw new Error(NETWORK_CHANGED_ERROR);
             }
 
@@ -459,8 +437,6 @@ export const Bridge: React.FC = () => {
                     amount: pendingLock.amount,
                     destChainId: pendingLock.destChainId,
                     bridgeUri: pendingLock.bridgeUri,
-                    phloLimit: pendingLock.quote.phloLimit,
-                    phloPrice: pendingLock.quote.phloPrice,
                     password,
                     network: selectedNetwork,
                 }),
@@ -519,14 +495,14 @@ export const Bridge: React.FC = () => {
           : txHash;
 
     const getAmountError = (): string => {
-        if (!isBalanceReady || gasReserve === undefined) {
+        if (!isBalanceReady || !isNetworkDecimalsSupported) {
             return "";
         }
 
         const validationError = getAmountValidationError(
             amount,
             selectedASIAccountBalance,
-            gasReserve,
+            BRIDGE_LOCK_MAX_GAS_COST,
             true,
             ASI_DECIMALS,
         );
@@ -540,10 +516,13 @@ export const Bridge: React.FC = () => {
     const amountError = getAmountError();
     const balanceLoadingStatus =
         !isBalanceReady && !isBalanceError ? BALANCE_LOADING_ERROR : "";
-    const balanceError = isBalanceError ? BALANCE_UNAVAILABLE_ERROR
-        : isQuoteError ? "Could not load the validator's lock fee." : "";
+    const balanceError = isBalanceError ? BALANCE_UNAVAILABLE_ERROR : "";
+    const networkDecimalsError = isNetworkDecimalsSupported
+        ? ""
+        : UNSUPPORTED_NETWORK_DECIMALS_ERROR;
     const shownError =
         (srcKind === "evm" ? evm.error?.message : lockError) ||
+        networkDecimalsError ||
         balanceError ||
         "";
 
@@ -608,10 +587,9 @@ export const Bridge: React.FC = () => {
 
     const maxAmount = (): void => {
         if (srcKind === "asi") {
-            if (gasReserve === undefined) return;
             const max = getMaxSendableAmount(
                 selectedASIAccountBalance,
-                gasReserve,
+                BRIDGE_LOCK_MAX_GAS_COST,
                 ASI_DECIMALS,
             );
 
@@ -743,20 +721,12 @@ export const Bridge: React.FC = () => {
                 return;
             }
 
-            if (!quote || isQuoteError || gasReserve === undefined) {
-                setLockError("Could not load the validator's lock fee.");
-
-                return;
-            }
-
             setPendingLock({
                 walletId: activeWallet.id,
                 accountId: selectedAccount.id,
                 accountName: selectedAccount.name,
                 accountAddress: selectedAccount.address,
                 networkId: selectedNetwork.id,
-                networkRevision,
-                quote,
                 recipient,
                 amount,
                 destChainId: dstChain.routeId,
@@ -780,10 +750,11 @@ export const Bridge: React.FC = () => {
     const isAmountValid =
         amount.trim() !== "" && atomicAmount > BigInt(0) && !amountError;
 
+    const isAmountInputDisabled = !isBalanceReady || !isNetworkDecimalsSupported;
+
     const lockDisabled =
         busy ||
-        !isBalanceReady ||
-        (srcKind === "asi" && gasReserve === undefined) ||
+        isAmountInputDisabled ||
         isBalanceFetching ||
         !sourceAccountLoaded ||
         !destinationAccountLoaded ||
@@ -918,7 +889,7 @@ export const Bridge: React.FC = () => {
                             placeholder="Enter Amount"
                             step="0.00000001"
                             min="0"
-                            disabled={!isBalanceReady}
+                            disabled={isAmountInputDisabled}
                             error={amountError || undefined}
                             helperText={`8 decimal places (1 ${assetSymbol} = 1.00000000)`}
                             copyable
@@ -929,7 +900,7 @@ export const Bridge: React.FC = () => {
                             id="bridge-max-amount-button"
                             variant="secondary"
                             onClick={maxAmount}
-                            disabled={!isBalanceReady}
+                            disabled={isAmountInputDisabled}
                             aria-label={`Use maximum available ${assetSymbol} amount`}
                         >
                             Max
@@ -1017,10 +988,10 @@ export const Bridge: React.FC = () => {
                 recipient={pendingLock?.recipient ?? ""}
                 senderAddress={pendingLock?.accountAddress ?? ""}
                 senderName={pendingLock?.accountName ?? ""}
-                maxFee={confirmedGasReserve}
+                maxFee={BRIDGE_LOCK_MAX_GAS_COST}
                 nativeTokenDecimals={ASI_DECIMALS}
                 feeLabel={`up to ${fromAtomicAmount(
-                    confirmedGasReserve,
+                    BRIDGE_LOCK_MAX_GAS_COST,
                     ASI_DECIMALS,
                 )}`}
                 feeDetailLabel="Estimated maximum fee"
