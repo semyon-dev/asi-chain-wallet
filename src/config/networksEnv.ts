@@ -1,13 +1,12 @@
 import {
-    DEFAULT_NODE_API_PROFILE,
     INetworkEndpoints,
     isNativeTokenDecimals,
     isNodeApiProfile,
     isSameNetworkConfig,
     MAX_NATIVE_TOKEN_DECIMALS,
-    NATIVE_TOKEN_DECIMALS_AMOUNT,
     NodeApiProfile,
 } from "@asichain/asi-wallet-sdk";
+import { DEFAULT_WALLET_NODE_API_PROFILE } from "../constants/nodeApiProfiles";
 import { SdkWalletService } from "../sdk/SdkWalletService";
 import type { Network } from "../types/wallet";
 import { isNotEmptyPlainObject } from "../utils/guards";
@@ -26,6 +25,14 @@ export interface INetworksEnvParseResult {
 }
 
 const ALLOWED_URL_PROTOCOLS = ["http:", "https:"];
+
+/**
+ * Wallet default when a network entry omits `nativeTokenDecimals`.
+ *
+ * ASI networks are native18, so an entry that does not state its precision is
+ * treated as 18 decimals. Networks with another precision must set the field.
+ */
+export const DEFAULT_NATIVE_TOKEN_DECIMALS = 18;
 
 const validateUrl = (url: string): string | null => {
     let parsed: URL;
@@ -107,27 +114,27 @@ const readNodeApiProfile = (
     const profile = readEntryString(entry, "nodeApiProfile", networkId, issues);
 
     if (profile === null) {
-        return DEFAULT_NODE_API_PROFILE;
+        return DEFAULT_WALLET_NODE_API_PROFILE;
     }
 
     if (!profile) {
         issues.push({
             level: "warning",
             networkId,
-            message: `nodeApiProfile is missing: falling back to "${DEFAULT_NODE_API_PROFILE}"`,
+            message: `nodeApiProfile is missing: falling back to "${DEFAULT_WALLET_NODE_API_PROFILE}"`,
         });
 
-        return DEFAULT_NODE_API_PROFILE;
+        return DEFAULT_WALLET_NODE_API_PROFILE;
     }
 
     if (!isNodeApiProfile(profile)) {
         issues.push({
             level: "warning",
             networkId,
-            message: `nodeApiProfile is not supported and was ignored: "${profile}", falling back to "${DEFAULT_NODE_API_PROFILE}"`,
+            message: `nodeApiProfile is not supported and was ignored: "${profile}", falling back to "${DEFAULT_WALLET_NODE_API_PROFILE}"`,
         });
 
-        return DEFAULT_NODE_API_PROFILE;
+        return DEFAULT_WALLET_NODE_API_PROFILE;
     }
 
     return profile;
@@ -141,7 +148,7 @@ const readNativeTokenDecimals = (
     const decimals: unknown = entry.nativeTokenDecimals;
 
     if (decimals === undefined) {
-        return NATIVE_TOKEN_DECIMALS_AMOUNT;
+        return DEFAULT_NATIVE_TOKEN_DECIMALS;
     }
 
     if (!isNativeTokenDecimals(decimals)) {

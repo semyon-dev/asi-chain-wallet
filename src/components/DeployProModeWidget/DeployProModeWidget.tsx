@@ -475,7 +475,6 @@ interface IDeployProModeContextValue extends IUseDeployContractResponse {
     activeFile: IDEFile | undefined;
     deployableFile: IDEFile | undefined;
     phloLimit: string;
-    phloPrice: string;
     setActiveFileId: (id: string) => void;
     setOpenFiles: React.Dispatch<React.SetStateAction<string[]>>;
     setContextMenu: (value: IContextMenuState | null) => void;
@@ -1008,7 +1007,6 @@ const DeployProModeWidgetRoot: React.FC<IDeployProModeWidgetProps> = ({
         activeFile,
         deployableFile,
         phloLimit,
-        phloPrice,
         setActiveFileId,
         setOpenFiles,
         setContextMenu,
@@ -1465,7 +1463,7 @@ const DeployProModeBoard: React.FC = () => {
                             !deployableFile ||
                             !account ||
                             !isBalanceReady ||
-                            !isPhloLimitValid
+                            !isPhloLimitValid || !pendingPhloPrice
                         }
                     >
                         <h3>Deploy</h3>

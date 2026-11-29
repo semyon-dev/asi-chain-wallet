@@ -28,6 +28,7 @@ import {
     NetworkName,
     PRIVATE_KEY_LENGTH,
     ClientEvent,
+    DEFAULT_PHLO_LIMIT,
     fromAtomicAmount,
     NATIVE_TOKEN_DECIMALS_AMOUNT,
     SignedResult,
@@ -45,6 +46,7 @@ import {
     TCustomNetwork,
     TCustomNetworkRecord,
 } from "types/wallet";
+import { readValidatorPhloStatus } from "../utils/validatorPhlo";
 
 export class SdkWalletService {
     private client: Client | null = null;
@@ -495,12 +497,75 @@ export class SdkWalletService {
         );
     }
 
+    public async getValidatorPhloParameters(): Promise<{
+        minPhloPrice: bigint;
+        maxPhloLimit: bigint | null;
+    }> {
+        const status = await readValidatorPhloStatus(
+            this.getActiveNetwork().validatorUrl,
+        );
+        const minPhloPrice: bigint = BigInt(status.minPhloPrice);
+
+        // Prime the SDK session with the live minimum. The SDK signs transfers
+        // with this value and silently falls back to 1 when its own status read
+        // fails, which the validator rejects with HTTP 400.
+        try {
+            const sessionMinimum: bigint = await this.requireClient().getMinPhloPrice();
+
+            if (sessionMinimum !== minPhloPrice) {
+                console.warn(
+                    "The SDK session cached a different Phlo Price minimum:",
+                    sessionMinimum.toString(),
+                    "live:",
+                    minPhloPrice.toString(),
+                );
+            }
+        } catch (error: unknown) {
+            console.warn("Could not prime the SDK Phlo Price minimum:", error);
+        }
+
+        return {
+            minPhloPrice,
+            maxPhloLimit:
+                status.maxPhloLimit === null
+                    ? null
+                    : BigInt(status.maxPhloLimit),
+        };
+    }
+
+    public async getPhloQuote(preferredLimit?: number): Promise<{
+        phloLimit: number;
+        phloPrice: string;
+        gasReserve: string;
+    }> {
+        const {
+            minPhloPrice,
+            maxPhloLimit,
+        } = await this.getValidatorPhloParameters();
+        const requestedLimit: number = preferredLimit ?? DEFAULT_PHLO_LIMIT;
+        const phloLimit: number =
+            maxPhloLimit !== null &&
+            BigInt(requestedLimit) > maxPhloLimit
+                ? Number(
+                      maxPhloLimit < BigInt(Number.MAX_SAFE_INTEGER)
+                          ? maxPhloLimit
+                          : BigInt(Number.MAX_SAFE_INTEGER),
+                  )
+                : requestedLimit;
+
+        return {
+            phloLimit,
+            phloPrice: minPhloPrice.toString(),
+            gasReserve: (BigInt(phloLimit) * minPhloPrice).toString(),
+        };
+    }
+
     public deploy(
-        { walletId, accountId, term, phloLimit }: IDeployRequest,
+        { walletId, accountId, term, phloLimit, phloPrice }: IDeployRequest,
         password?: string,
     ): Promise<IReservedOperationResult> {
         return this.requireClient().deploy(
-            { walletId, accountId, term, phloLimit },
+            { walletId, accountId, term, phloLimit, phloPrice },
             password,
         );
     }

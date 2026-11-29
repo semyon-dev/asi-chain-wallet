@@ -6,12 +6,7 @@ import {
     selectIsNetworkSettingsLocked,
 } from ".";
 import { AnyAction } from "@reduxjs/toolkit";
-import {
-    BRIDGE_LOCK_MAX_GAS_COST,
-    BRIDGE_LOCK_PHLO_LIMIT,
-    BRIDGE_LOCK_PHLO_PRICE,
-    RChainService,
-} from "services/rchain";
+import { RChainService } from "services/rchain";
 import {
     IAccountMeta,
     IUnlockedAccountMeta,
@@ -27,9 +22,11 @@ import {
     IReservedOperationResult,
     INetworkConfig,
     INetworkUpdate,
+    MAX_CLASSIC_PHLO_PRICE,
+    MAX_UINT256,
     NetworkId,
     NetworkName,
-    SignedResult,
+    NodeApiProfile,
     getErrorMessage,
     IKeyfileImportPreview,
     IWalletKeyfile,
@@ -50,6 +47,7 @@ import {
     getUnlockedAccountFromWalletsMeta,
     getUnlockedWalletAndAccountFromWalletsMeta,
 } from "./helpers";
+import { deployPhloError, readValidatorPhloStatus } from "utils/validatorPhlo";
 
 const NETWORK_SETTINGS_LOCKED_ERROR: string =
     "Network settings cannot be changed while an operation is awaiting confirmation";
@@ -59,6 +57,8 @@ const FALLBACK_SEND_TRANSACTION_UNRESOLVED_MESSAGE: string =
 
 const FALLBACK_DEPLOY_CONTRACT_UNRESOLVED_MESSAGE: string =
     "The wallet stopped tracking this deploy before it was finalized";
+const FALLBACK_BRIDGE_LOCK_UNRESOLVED_MESSAGE: string =
+    "The wallet stopped tracking this bridge lock before it was finalized";
 
 interface IDeployWatchCallbacksOptions {
     deployId: string;
@@ -588,6 +588,7 @@ export interface IDeployContractPayload {
     accountId: string;
     term: string;
     phloLimit: number;
+    phloPrice: string;
     password?: string;
 }
 
@@ -603,6 +604,7 @@ export const deployContract = createAppAsyncThunk<
             accountId,
             term,
             phloLimit,
+            phloPrice,
             password,
         }: IDeployContractPayload,
         { getState, dispatch, rejectWithValue, extra: { walletService } },
@@ -619,11 +621,41 @@ export const deployContract = createAppAsyncThunk<
             );
         }
 
+        const activeNetwork: Network = walletService.getActiveNetwork();
+        let phloStatus: Awaited<ReturnType<typeof readValidatorPhloStatus>>;
+
+        try {
+            phloStatus = await readValidatorPhloStatus(
+                activeNetwork.validatorUrl,
+            );
+        } catch (error: unknown) {
+            return rejectWithValue({
+                message: getErrorMessage(
+                    error,
+                    "Could not read the validator status. The deploy was not submitted.",
+                ),
+            });
+        }
+
+        const phloError: string | undefined = deployPhloError({
+            phloPrice,
+            phloLimit,
+            maximumPrice:
+                activeNetwork.nodeApiProfile === NodeApiProfile.RUST
+                    ? MAX_UINT256
+                    : MAX_CLASSIC_PHLO_PRICE,
+            status: phloStatus,
+        });
+
+        if (phloError) {
+            return rejectWithValue({ message: phloError });
+        }
+
         let submission: IReservedOperationResult;
 
         try {
             submission = await walletService.deploy(
-                { walletId, accountId, term, phloLimit },
+                { walletId, accountId, term, phloLimit, phloPrice },
                 password,
             );
         } catch (error) {
@@ -664,6 +696,8 @@ export interface IBridgeLockPayload {
     amount: string;
     destChainId: number;
     bridgeUri: string;
+    phloLimit: number;
+    phloPrice: string;
     password?: string;
     network: Network;
 }
@@ -681,6 +715,8 @@ export const bridgeLock = createAppAsyncThunk<
             amount,
             destChainId,
             bridgeUri,
+            phloLimit,
+            phloPrice,
             password,
             network,
         }: IBridgeLockPayload,
@@ -695,7 +731,6 @@ export const bridgeLock = createAppAsyncThunk<
         );
 
         const atomicAmount: bigint = SdkWalletService.toAtomicAmount(amount);
-
         const lockTerm: string = rchain.buildBridgeLockTerm(
             atomicAmount.toString(),
             recipient,
@@ -703,49 +738,24 @@ export const bridgeLock = createAppAsyncThunk<
             bridgeUri,
         );
 
-        const signedLock: SignedResult = await walletService.signDeploy(
-            {
-                walletId,
-                accountId,
-                term: lockTerm,
-                phloLimit: BRIDGE_LOCK_PHLO_LIMIT,
-                phloPrice: BRIDGE_LOCK_PHLO_PRICE,
-            },
-            password,
-        );
-
-        const deployId: string = signedLock.signature;
-
-        const reservation = await walletService.addTransactionReservation(
-            {
-                walletId,
-                accountId,
-                kind: "deploy",
-                deployId,
-                term: lockTerm,
-                pendingAmount:
-                    atomicAmount +
-                    BRIDGE_LOCK_MAX_GAS_COST,
-                gasCost: BRIDGE_LOCK_MAX_GAS_COST,
-            },
-            password,
-        );
+        let submission: IReservedOperationResult;
 
         try {
-            await rchain.submitDeploy(signedLock);
-        } catch (error: unknown) {
-            await walletService.removeTransactionReservation(
-                walletId,
-                reservation.id,
-            ).catch((releaseError: unknown) =>
-                console.error(
-                    "bridgeLock: failed to release the reservation of the rejected deploy:",
-                    releaseError,
-                ),
+            submission = await walletService.deploy(
+                {
+                    walletId,
+                    accountId,
+                    term: lockTerm,
+                    phloLimit,
+                    phloPrice,
+                },
+                password,
             );
-
-            throw error;
+        } catch (error) {
+            throw toWalletActionError(error);
         }
+
+        const { deployId, subscribe } = submission;
 
         const invalidateAccountData = (): void => {
             dispatch(
@@ -756,10 +766,15 @@ export const bridgeLock = createAppAsyncThunk<
             );
         };
 
-        walletService.watchDeploy(deployId, {
-            onConfirmed: invalidateAccountData,
-            onError: invalidateAccountData,
-        });
+        subscribe(
+            buildDeployWatchCallbacks({
+                deployId,
+                dispatch,
+                invalidateAccountData,
+                fallbackUnresolvedMessage:
+                    FALLBACK_BRIDGE_LOCK_UNRESOLVED_MESSAGE,
+            }),
+        );
 
         invalidateAccountData();
 

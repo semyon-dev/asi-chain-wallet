@@ -205,7 +205,6 @@ interface IDeployLiteModeContextValue extends IUseDeployContractResponse {
     deployId: string;
     deployStatus: string;
     phloLimit: string;
-    phloPrice: string;
     loadExample: () => void;
     clearCode: () => void;
     handleDeployClick: () => void;
@@ -323,7 +322,6 @@ const DeployLiteModeWidgetRoot: React.FC<IDeployLiteModeWidgetProps> = ({
         deployId,
         deployStatus,
         phloLimit,
-        phloPrice,
         loadExample: () => setCode(exampleContract),
         clearCode: () => setCode(""),
         handleDeployClick,
@@ -526,7 +524,7 @@ const DeployLiteModeBoard: React.FC = () => {
                             !code.trim() ||
                             !account ||
                             !isBalanceReady ||
-                            !isPhloLimitValid
+                            !isPhloLimitValid || !pendingPhloPrice
                         }
                     >
                         <h3>Deploy</h3>
